@@ -43,7 +43,8 @@ export type EventType =
   | 'skipped'
   | 'recalculated'
   | 'note_added'
-  | 'navigation_started';
+  | 'navigation_started'
+  | 'pin_corrected';
 export type AliasSource = 'ocr' | 'manual' | 'google' | 'import' | 'driver';
 
 export interface Database {
@@ -199,6 +200,13 @@ export interface Database {
           completed_at: string | null;
           rescheduled_for: string | null;
           reschedule_reason: string | null;
+          manual_latitude: number | null;
+          manual_longitude: number | null;
+          manual_pin_confirmed_at: string | null;
+          manual_pin_confirmed_by: string | null;
+          manual_pin_notes: string | null;
+          geocode_latitude_snapshot: number | null;
+          geocode_longitude_snapshot: number | null;
           created_at: string;
           updated_at: string;
         };
@@ -219,6 +227,13 @@ export interface Database {
           completed_at?: string | null;
           rescheduled_for?: string | null;
           reschedule_reason?: string | null;
+          manual_latitude?: number | null;
+          manual_longitude?: number | null;
+          manual_pin_confirmed_at?: string | null;
+          manual_pin_confirmed_by?: string | null;
+          manual_pin_notes?: string | null;
+          geocode_latitude_snapshot?: number | null;
+          geocode_longitude_snapshot?: number | null;
           created_at?: string;
           updated_at?: string;
         };

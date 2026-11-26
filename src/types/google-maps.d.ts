@@ -8,12 +8,19 @@ declare namespace google.maps {
     fitBounds(bounds: LatLngBounds, padding?: number | object): void;
     getZoom(): number | undefined;
     setZoom(z: number): void;
+    getCenter(): LatLng | undefined;
+    setCenter(latLng: { lat: number; lng: number } | LatLng): void;
+  }
+  class LatLng {
+    lat(): number;
+    lng(): number;
   }
   class Marker {
     constructor(opts?: object);
     setMap(map: Map | null): void;
     setIcon(icon: Symbol | string | object): void;
     setZIndex(z: number): void;
+    getPosition(): LatLng | undefined;
     addListener(event: string, handler: () => void): void;
   }
   class InfoWindow {

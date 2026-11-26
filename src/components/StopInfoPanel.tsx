@@ -33,6 +33,7 @@ export interface StopInfoPanelProps {
       actionId?: string;
     }
   ) => Promise<void>;
+  onCorrectLocation?: (stopId: string) => void;
   onClose?: () => void;
 }
 
@@ -40,6 +41,7 @@ export function StopInfoPanel({
   stop,
   isPersisting,
   onMarkStatus,
+  onCorrectLocation,
   onClose,
 }: StopInfoPanelProps) {
   const [confirmDeliver, setConfirmDeliver] = useState(false);
@@ -123,6 +125,26 @@ export function StopInfoPanel({
             <p>For: {new Date(stop.rescheduled_for).toLocaleString()}</p>
           )}
         </div>
+      )}
+
+
+      {onCorrectLocation && (
+        <button
+          type="button"
+          className="rp-btn rp-btn-secondary rp-btn-block"
+          disabled={isPersisting}
+          onClick={() => onCorrectLocation(stop.id)}
+        >
+          Correct map location
+        </button>
+      )}
+      {stop.manual_latitude != null && stop.manual_longitude != null && (
+        <p className="text-xs text-emerald-400">
+          Verified pin: {stop.manual_latitude.toFixed(5)}, {stop.manual_longitude.toFixed(5)}
+          {stop.manual_pin_confirmed_at
+            ? ` · ${new Date(stop.manual_pin_confirmed_at).toLocaleString()}`
+            : ''}
+        </p>
       )}
 
       <div className="grid grid-cols-2 gap-2">

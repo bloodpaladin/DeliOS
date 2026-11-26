@@ -37,3 +37,12 @@ Do not apply blindly: probe remote schema first (tables present, existing CHECK 
 Status writes use `status-{stopId}-{status}-{actionId}` with `crypto.randomUUID()` when available.  
 Duplicate `delivered` on an already-delivered stop is a no-op.  
 UI updates only after the stop row update succeeds.
+
+## Manual pin correction
+
+- Stored on `delivery_stops` (`manual_latitude` / `manual_longitude`), not by rewriting OCR fields.
+- Snapshot of prior geocode kept in `geocode_*_snapshot`.
+- Map, bounds, optimize, and navigation use `getStopCoords` (manual wins).
+- Event type `pin_corrected` with actor + previous coords.
+- Migration: `20261126220000_manual_pin_on_stop.sql`
+

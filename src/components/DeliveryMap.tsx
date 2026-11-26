@@ -11,6 +11,7 @@ import {
   markerColourForStatus,
 } from '../services/statusDisplay';
 import { getMapsApiKey, loadGoogleMaps } from '../services/maps/loadGoogleMaps';
+import { getStopCoords } from '../services/stopCoordinates';
 
 export interface DeliveryMapProps {
   stops: EnrichedStop[];
@@ -18,6 +19,9 @@ export interface DeliveryMapProps {
   onSelectStop: (stopId: string | null) => void;
   className?: string;
   height?: string;
+  /** When set, show a draggable pin for this stop (pin-adjustment mode). */
+  adjustingStopId?: string | null;
+  onAdjustPositionChange?: (lat: number, lng: number) => void;
 }
 
 interface MarkerEntry {
@@ -41,18 +45,16 @@ function pinIcon(
 }
 
 function hasCoords(s: EnrichedStop): boolean {
-  const lat = s.business?.latitude;
-  const lng = s.business?.longitude;
-  return lat != null && lng != null && Number.isFinite(lat) && Number.isFinite(lng);
+  return getStopCoords(s) != null;
 }
 
 /** Stable signature so markers rebuild only when positions/status change. */
 function stopsSignature(stops: EnrichedStop[]): string {
   return stops
-    .map(
-      (s) =>
-        `${s.id}:${s.delivery_status}:${s.business?.latitude ?? ''}:${s.business?.longitude ?? ''}`
-    )
+    .map((s) => {
+      const c = getStopCoords(s);
+      return `${s.id}:${s.delivery_status}:${c?.lat ?? ''}:${c?.lng ?? ''}:${c?.source ?? ''}`;
+    })
     .join('|');
 }
 
@@ -62,6 +64,8 @@ export function DeliveryMap({
   onSelectStop,
   className,
   height = '280px',
+  adjustingStopId = null,
+  onAdjustPositionChange,
 }: DeliveryMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
@@ -110,10 +114,12 @@ export function DeliveryMap({
         let hasPoint = false;
 
         for (const s of geocoded) {
-          const lat = s.business!.latitude!;
-          const lng = s.business!.longitude!;
+          const coords = getStopCoords(s)!;
+          const lat = coords.lat;
+          const lng = coords.lng;
           const colour = MARKER_COLOUR_HEX[markerColourForStatus(s.delivery_status)];
           const selected = s.id === selectedStopId;
+          const isAdjusting = adjustingStopId === s.id;
           const marker = new maps.Marker({
             map,
             position: { lat, lng },
@@ -121,19 +127,30 @@ export function DeliveryMap({
               s.business?.canonical_business_name ||
               s.customer_name_raw ||
               'Stop',
-            icon: pinIcon(maps, colour, selected),
-            zIndex: selected ? 1000 : 1,
+            icon: pinIcon(maps, colour, selected || isAdjusting),
+            zIndex: selected || isAdjusting ? 1000 : 1,
+            draggable: isAdjusting,
           });
+          if (isAdjusting) {
+            marker.addListener('dragend', () => {
+              const pos = marker.getPosition?.();
+              if (pos && onAdjustPositionChange) {
+                onAdjustPositionChange(pos.lat(), pos.lng());
+              }
+            });
+          }
           marker.addListener('click', () => {
+            if (adjustingStopId) return;
             onSelectRef.current(s.id);
             const name =
               s.business?.canonical_business_name ||
               s.customer_name_raw ||
               'Stop';
+            const verified = coords.isManual ? ' · Verified pin' : '';
             infoRef.current?.setContent(
               `<div style="color:#0f172a;font:12px system-ui;max-width:200px"><strong>${escapeHtml(
                 name
-              )}</strong><br/>${escapeHtml(
+              )}</strong>${verified}<br/>${escapeHtml(
                 s.business?.normalized_address || s.address_raw || ''
               )}</div>`
             );
@@ -142,6 +159,33 @@ export function DeliveryMap({
           markersRef.current.push({ stopId: s.id, marker });
           bounds.extend({ lat, lng });
           hasPoint = true;
+        }
+
+        // Unresolved stop entering adjust mode: place a temporary pin at Trinidad centre or map center
+        if (adjustingStopId && !geocoded.some((s) => s.id === adjustingStopId)) {
+          const s = stops.find((x) => x.id === adjustingStopId);
+          if (s) {
+            const center = map.getCenter?.() ?? { lat: () => 10.5, lng: () => -61.3 };
+            const lat = typeof center.lat === 'function' ? center.lat() : 10.5;
+            const lng = typeof center.lng === 'function' ? center.lng() : -61.3;
+            const marker = new maps.Marker({
+              map,
+              position: { lat, lng },
+              draggable: true,
+              title: 'Drag to correct location',
+              zIndex: 2000,
+            });
+            if (onAdjustPositionChange) onAdjustPositionChange(lat, lng);
+            marker.addListener('dragend', () => {
+              const pos = marker.getPosition?.();
+              if (pos && onAdjustPositionChange) {
+                onAdjustPositionChange(pos.lat(), pos.lng());
+              }
+            });
+            markersRef.current.push({ stopId: s.id, marker });
+            map.setCenter({ lat, lng });
+            map.setZoom(14);
+          }
         }
 
         if (hasPoint) {
@@ -161,7 +205,7 @@ export function DeliveryMap({
     };
     // signature captures stop positions/status; selectedStopId handled below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, signature, clearMarkers]);
+  }, [key, signature, clearMarkers, adjustingStopId]);
 
   useEffect(() => {
     const maps = typeof window !== 'undefined' ? window.google?.maps : undefined;
@@ -268,9 +312,7 @@ function CoordinateFallback({
   return (
     <div className="rounded-xl border border-slate-700 bg-slate-900 p-3 text-xs text-slate-400 space-y-1 max-h-40 overflow-auto mt-2">
       {stops.map((s) => {
-        const lat = s.business?.latitude;
-        const lng = s.business?.longitude;
-        const has = lat != null && lng != null;
+        const c = getStopCoords(s);
         return (
           <button
             key={s.id}
@@ -280,8 +322,10 @@ function CoordinateFallback({
             }`}
             onClick={() => onSelectStop(s.id)}
           >
-            {has ? `${lat!.toFixed(4)}, ${lng!.toFixed(4)}` : 'No coordinates'} —{' '}
-            {s.business?.canonical_business_name || s.customer_name_raw || 'Stop'}
+            {c
+              ? `${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}${c.isManual ? ' (verified)' : ''}`
+              : 'No coordinates'}{' '}
+            — {s.business?.canonical_business_name || s.customer_name_raw || 'Stop'}
           </button>
         );
       })}

@@ -20,6 +20,7 @@ import {
   MARKER_COLOUR_HEX,
   markerColourForStatus,
 } from '../services/statusDisplay';
+import { getStopCoords } from '../services/stopCoordinates';
 
 function formatKm(m: number): string {
   if (!m) return '—';
@@ -44,6 +45,10 @@ export function ActiveDelivery() {
   /** Mobile-friendly: map | list | both (desktop defaults to both). */
   const [viewMode, setViewMode] = useState<'map' | 'list' | 'both'>('both');
   const [panelStopId, setPanelStopId] = useState<string | null>(null);
+  const [adjustingStopId, setAdjustingStopId] = useState<string | null>(null);
+  const [draftPin, setDraftPin] = useState<{ lat: number; lng: number } | null>(null);
+  const [confirmPin, setConfirmPin] = useState(false);
+  const [pinNotes, setPinNotes] = useState('');
 
   const loadRun = store.loadRun;
   useEffect(() => {
@@ -339,11 +344,97 @@ export function ActiveDelivery() {
             stops={store.stops}
             selectedStopId={panelStopId || store.activeStopId}
             onSelectStop={(id) => {
+              if (adjustingStopId) return;
               setPanelStopId(id);
               if (id) store.setActiveStop(id);
             }}
             height={viewMode === 'map' ? 'min(55vh, 420px)' : '260px'}
+            adjustingStopId={adjustingStopId}
+            onAdjustPositionChange={(lat, lng) => setDraftPin({ lat, lng })}
           />
+          {adjustingStopId && (
+            <div className="rounded-xl border border-amber-700/80 bg-amber-950/30 p-3 space-y-2">
+              <p className="text-sm text-amber-200 font-medium">
+                Drag the marker to the correct location
+              </p>
+              <p className="text-xs text-slate-400">
+                {draftPin
+                  ? `Proposed: ${draftPin.lat.toFixed(6)}, ${draftPin.lng.toFixed(6)}`
+                  : 'Move the pin on the map'}
+              </p>
+              <p className="text-[11px] text-slate-500">
+                OCR address and sheet image are not changed. Only the map pin for this stop is updated.
+              </p>
+              <input
+                type="text"
+                className="w-full rounded-lg bg-slate-800 border border-slate-600 px-2 py-2 text-sm"
+                placeholder="Optional note"
+                value={pinNotes}
+                onChange={(e) => setPinNotes(e.target.value)}
+              />
+              {!confirmPin ? (
+                <div className="flex gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    className="rp-btn rp-btn-primary"
+                    disabled={!draftPin || store.isPersisting}
+                    onClick={() => setConfirmPin(true)}
+                  >
+                    Save location
+                  </button>
+                  <button
+                    type="button"
+                    className="rp-btn rp-btn-ghost"
+                    disabled={store.isPersisting}
+                    onClick={() => {
+                      setAdjustingStopId(null);
+                      setDraftPin(null);
+                      setConfirmPin(false);
+                      setPinNotes('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-xs text-amber-200">
+                    Confirm save at {draftPin?.lat.toFixed(6)}, {draftPin?.lng.toFixed(6)}?
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="rp-btn rp-btn-primary"
+                      disabled={!draftPin || store.isPersisting}
+                      onClick={async () => {
+                        if (!adjustingStopId || !draftPin) return;
+                        await store.confirmManualPin(adjustingStopId, draftPin.lat, draftPin.lng, {
+                          notes: pinNotes.trim() || undefined,
+                          actionId:
+                            typeof crypto !== 'undefined' && crypto.randomUUID
+                              ? crypto.randomUUID()
+                              : undefined,
+                        });
+                        setAdjustingStopId(null);
+                        setDraftPin(null);
+                        setConfirmPin(false);
+                        setPinNotes('');
+                      }}
+                    >
+                      {store.isPersisting ? 'Saving…' : 'Confirm pin'}
+                    </button>
+                    <button
+                      type="button"
+                      className="rp-btn rp-btn-ghost"
+                      onClick={() => setConfirmPin(false)}
+                    >
+                      Back
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           {(panelStopId || store.activeStopId) &&
             (() => {
               const sid = panelStopId || store.activeStopId;
@@ -356,6 +447,17 @@ export function ActiveDelivery() {
                   onMarkStatus={(id, status, opts) =>
                     store.markStatus(id, status, opts)
                   }
+                  onCorrectLocation={(id) => {
+                    setAdjustingStopId(id);
+                    setPanelStopId(id);
+                    setViewMode((m) => (m === 'list' ? 'both' : m));
+                    const c = getStopCoords(
+                      store.stops.find((s) => s.id === id) || { business: null }
+                    );
+                    setDraftPin(c ? { lat: c.lat, lng: c.lng } : null);
+                    setConfirmPin(false);
+                    setPinNotes('');
+                  }}
                   onClose={() => setPanelStopId(null)}
                 />
               );
