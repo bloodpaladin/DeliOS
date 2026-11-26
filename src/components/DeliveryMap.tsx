@@ -3,7 +3,7 @@
  * Shows every stop with coordinates; list selection ↔ marker selection.
  * Missing API key → clear config message (no broken map).
  */
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useMemo, useState } from 'react';
 import type { EnrichedStop } from '../stores/deliveryStore';
 import {
   MARKER_COLOUR_HEX,
@@ -40,6 +40,22 @@ function pinIcon(
   };
 }
 
+function hasCoords(s: EnrichedStop): boolean {
+  const lat = s.business?.latitude;
+  const lng = s.business?.longitude;
+  return lat != null && lng != null && Number.isFinite(lat) && Number.isFinite(lng);
+}
+
+/** Stable signature so markers rebuild only when positions/status change. */
+function stopsSignature(stops: EnrichedStop[]): string {
+  return stops
+    .map(
+      (s) =>
+        `${s.id}:${s.delivery_status}:${s.business?.latitude ?? ''}:${s.business?.longitude ?? ''}`
+    )
+    .join('|');
+}
+
 export function DeliveryMap({
   stops,
   selectedStopId,
@@ -51,22 +67,14 @@ export function DeliveryMap({
   const mapRef = useRef<google.maps.Map | null>(null);
   const markersRef = useRef<MarkerEntry[]>([]);
   const infoRef = useRef<google.maps.InfoWindow | null>(null);
+  const onSelectRef = useRef(onSelectStop);
+  onSelectRef.current = onSelectStop;
   const key = getMapsApiKey();
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const geocoded = stops.filter(
-    (s) =>
-      s.business?.latitude != null &&
-      s.business?.longitude != null &&
-      Number.isFinite(s.business.latitude) &&
-      Number.isFinite(s.business.longitude)
-  );
-  const unresolved = stops.filter(
-    (s) =>
-      s.business?.latitude == null ||
-      s.business?.longitude == null ||
-      !Number.isFinite(s.business.latitude) ||
-      !Number.isFinite(s.business.longitude)
-  );
+  const signature = useMemo(() => stopsSignature(stops), [stops]);
+  const geocoded = useMemo(() => stops.filter(hasCoords), [stops]);
+  const unresolved = useMemo(() => stops.filter((s) => !hasCoords(s)), [stops]);
 
   const clearMarkers = useCallback(() => {
     for (const m of markersRef.current) m.marker.setMap(null);
@@ -81,10 +89,11 @@ export function DeliveryMap({
       try {
         const maps = await loadGoogleMaps();
         if (cancelled || !containerRef.current) return;
+        setLoadError(null);
 
         if (!mapRef.current) {
           mapRef.current = new maps.Map(containerRef.current, {
-            center: { lat: 10.5, lng: -61.3 }, // Trinidad default
+            center: { lat: 10.5, lng: -61.3 },
             zoom: 10,
             mapTypeControl: false,
             streetViewControl: false,
@@ -116,7 +125,7 @@ export function DeliveryMap({
             zIndex: selected ? 1000 : 1,
           });
           marker.addListener('click', () => {
-            onSelectStop(s.id);
+            onSelectRef.current(s.id);
             const name =
               s.business?.canonical_business_name ||
               s.customer_name_raw ||
@@ -141,16 +150,19 @@ export function DeliveryMap({
           if (z != null && z > 15) map.setZoom(15);
         }
       } catch (e) {
-        console.warn('[DeliveryMap]', e);
+        if (!cancelled) {
+          setLoadError(e instanceof Error ? e.message : String(e));
+        }
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [key, geocoded, selectedStopId, onSelectStop, clearMarkers]);
+    // signature captures stop positions/status; selectedStopId handled below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, signature, clearMarkers]);
 
-  // Update selection styling without full rebuild when only selection changes
   useEffect(() => {
     const maps = typeof window !== 'undefined' ? window.google?.maps : undefined;
     if (!maps) return;
@@ -172,23 +184,50 @@ export function DeliveryMap({
           <code>VITE_GOOGLE_MAPS_API_KEY</code> with Maps JavaScript API enabled
           (HTTP referrer restricted). Geocoding and list view still work.
         </div>
-        <CoordinateFallback stops={stops} selectedStopId={selectedStopId} onSelectStop={onSelectStop} />
+        <CoordinateFallback
+          stops={stops}
+          selectedStopId={selectedStopId}
+          onSelectStop={onSelectStop}
+        />
       </div>
     );
   }
 
   return (
     <div className={className}>
+      {loadError && (
+        <div className="rp-alert rp-alert-error" role="alert">
+          Map failed to load: {loadError}. Coordinate list remains available.
+        </div>
+      )}
       <div
         ref={containerRef}
-        style={{ width: '100%', height, borderRadius: '0.75rem' }}
+        style={{
+          width: '100%',
+          height: loadError ? '0px' : height,
+          borderRadius: '0.75rem',
+          display: loadError ? 'none' : 'block',
+        }}
         className="border border-slate-700 overflow-hidden"
         role="application"
         aria-label="Delivery map"
       />
-      <div className="rp-row" style={{ marginTop: '0.5rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+      {loadError && (
+        <CoordinateFallback
+          stops={stops}
+          selectedStopId={selectedStopId}
+          onSelectStop={onSelectStop}
+        />
+      )}
+      <div
+        className="rp-row"
+        style={{ marginTop: '0.5rem', flexWrap: 'wrap', gap: '0.75rem' }}
+      >
         {MAP_LEGEND.map((item) => (
-          <span key={item.colour} className="text-xs text-slate-400 flex items-center gap-1">
+          <span
+            key={item.colour}
+            className="text-xs text-slate-400 flex items-center gap-1"
+          >
             <span
               aria-hidden
               style={{
@@ -206,10 +245,13 @@ export function DeliveryMap({
       {unresolved.length > 0 && (
         <p className="text-xs text-amber-300 mt-2">
           {unresolved.length} stop{unresolved.length === 1 ? '' : 's'} without
-          coordinates — still listed below; retry geocoding from import or
-          edit address.
+          coordinates — still listed below; retry geocoding from import or edit
+          address.
         </p>
       )}
+      <p className="text-[11px] text-slate-500 mt-1">
+        {geocoded.length} on map · {stops.length} total in run
+      </p>
     </div>
   );
 }

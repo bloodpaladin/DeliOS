@@ -197,6 +197,8 @@ export interface Database {
           address_raw: string | null;
           arrived_at: string | null;
           completed_at: string | null;
+          rescheduled_for: string | null;
+          reschedule_reason: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -215,6 +217,8 @@ export interface Database {
           address_raw?: string | null;
           arrived_at?: string | null;
           completed_at?: string | null;
+          rescheduled_for?: string | null;
+          reschedule_reason?: string | null;
           created_at?: string;
           updated_at?: string;
         };

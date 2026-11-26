@@ -109,6 +109,18 @@ const initial = {
   lastOptimizedAt: null as string | null,
 };
 
+/** In-flight idempotency keys — blocks concurrent duplicate submissions. */
+const inflightStatusKeys = new Set<string>();
+
+function newActionToken(opts?: { actionId?: string; idempotencySuffix?: string }): string {
+  if (opts?.actionId) return opts.actionId;
+  if (opts?.idempotencySuffix) return opts.idempotencySuffix;
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export const useDeliveryStore = create<DeliveryState>((set, get) => ({
   ...initial,
 
@@ -383,45 +395,51 @@ export const useDeliveryStore = create<DeliveryState>((set, get) => ({
     if (current?.delivery_status === 'delivered' && status === 'delivered') {
       return;
     }
-    // Same status already persisted — no-op
-    if (current?.delivery_status === status && status !== 'pending') {
+    // Same status already persisted — no-op (except pending reopen paths use explicit action)
+    if (
+      current?.delivery_status === status &&
+      status !== 'pending' &&
+      status !== 'rescheduled'
+    ) {
       return;
     }
+    // Global lock: one status write at a time for this client session
     if (isPersisting) return;
 
-    set({ isPersisting: true, error: null });
-    // Stable unique key per intentional action (not wall-clock alone)
-    const actionToken =
-      opts?.actionId ||
-      opts?.idempotencySuffix ||
-      (typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `a-${Math.random().toString(36).slice(2)}`);
+    const actionToken = newActionToken(opts);
     const idempotencyKey = `status-${stopId}-${status}-${actionToken}`;
+    if (inflightStatusKeys.has(idempotencyKey)) return;
+    inflightStatusKeys.add(idempotencyKey);
+
+    set({ isPersisting: true, error: null });
 
     try {
+      const nowIso = new Date().toISOString();
       const patch: Record<string, unknown> = {
         delivery_status: status,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       };
       if (status === 'delivered' || status === 'failed' || status === 'cancelled') {
-        patch.completed_at = new Date().toISOString();
+        patch.completed_at = nowIso;
       }
       if (status === 'arrived') {
-        patch.arrived_at = new Date().toISOString();
+        patch.arrived_at = nowIso;
       }
       if ((status === 'failed' || status === 'cancelled') && opts?.failureReason) {
         patch.failure_reason = opts.failureReason;
       }
       if (status === 'rescheduled') {
-        if (opts?.rescheduledFor) patch.rescheduled_for = opts.rescheduledFor;
-        if (opts?.rescheduleReason) patch.reschedule_reason = opts.rescheduleReason;
-        if (opts?.failureReason && !opts.rescheduleReason) {
-          patch.reschedule_reason = opts.failureReason;
-        }
+        patch.rescheduled_for = opts?.rescheduledFor
+          ? new Date(opts.rescheduledFor).toISOString()
+          : null;
+        patch.reschedule_reason =
+          opts?.rescheduleReason || opts?.failureReason || null;
+        patch.completed_at = null;
       }
       if (status === 'pending') {
         patch.completed_at = null;
+        patch.rescheduled_for = null;
+        patch.reschedule_reason = null;
       }
 
       const { error } = await supabase
@@ -441,12 +459,13 @@ export const useDeliveryStore = create<DeliveryState>((set, get) => ({
                 ? 'arrived'
                 : 'status_changed';
 
-      await supabase.rpc('record_delivery_event', {
+      const { error: eventErr } = await supabase.rpc('record_delivery_event', {
         p_stop_id: stopId,
         p_run_id: run.id,
         p_event_type: eventType,
         p_metadata: {
           previous_status: current?.delivery_status ?? null,
+          new_status: status,
           status,
           failure_reason: opts?.failureReason ?? null,
           rescheduled_for: opts?.rescheduledFor ?? null,
@@ -455,45 +474,65 @@ export const useDeliveryStore = create<DeliveryState>((set, get) => ({
         p_idempotency_key: idempotencyKey,
         p_actor_id: (await supabase.auth.getUser()).data.user?.id ?? null,
       });
+      // Event failure after stop update: surface error but keep status (source of truth is stop row)
+      if (eventErr) {
+        console.warn('[markStatus] event record failed', eventErr.message);
+      }
 
-      const nextStops = stops.map((s) =>
-        s.id === stopId
-          ? {
-              ...s,
-              delivery_status: status,
-              failure_reason:
-                opts?.failureReason ??
-                (status === 'pending' ? null : s.failure_reason),
-              completed_at:
-                status === 'delivered' ||
-                status === 'failed' ||
-                status === 'cancelled'
-                  ? new Date().toISOString()
-                  : status === 'pending'
-                    ? null
-                    : s.completed_at,
-            }
-          : s
-      );
-      // Only clear persisting after DB confirmed
+      // Only update UI after stop row write succeeded
+      const nextStops = stops.map((s) => {
+        if (s.id !== stopId) return s;
+        return {
+          ...s,
+          delivery_status: status,
+          failure_reason:
+            status === 'pending'
+              ? null
+              : opts?.failureReason ?? s.failure_reason,
+          completed_at:
+            status === 'delivered' ||
+            status === 'failed' ||
+            status === 'cancelled'
+              ? nowIso
+              : status === 'pending' || status === 'rescheduled'
+                ? null
+                : s.completed_at,
+          rescheduled_for:
+            status === 'rescheduled'
+              ? opts?.rescheduledFor
+                ? new Date(opts.rescheduledFor).toISOString()
+                : null
+              : status === 'pending'
+                ? null
+                : s.rescheduled_for,
+          reschedule_reason:
+            status === 'rescheduled'
+              ? opts?.rescheduleReason || opts?.failureReason || null
+              : status === 'pending'
+                ? null
+                : s.reschedule_reason,
+        };
+      });
       set({ stops: nextStops, isPersisting: false });
 
       if (status === 'delivered' || status === 'cancelled' || status === 'rescheduled') {
         get().selectNextPending();
         await get().optimize({ force: true });
       } else if (status === 'skipped') {
+        // Skipped remains outstanding (green) and optimizable — advance selection only
         get().selectNextPending();
         await get().optimize({ force: true });
-      } else if (status === 'navigating' || status === 'arrived') {
-        set({ activeStopId: stopId });
-      } else if (status === 'pending') {
+      } else if (status === 'navigating' || status === 'arrived' || status === 'pending') {
         set({ activeStopId: stopId });
       }
     } catch (e) {
+      // Do not mutate stops on failure — UI stays on previous status
       set({
         isPersisting: false,
         error: e instanceof Error ? e.message : String(e),
       });
+    } finally {
+      inflightStatusKeys.delete(idempotencyKey);
     }
   },
 

@@ -114,13 +114,15 @@ export function StopInfoPanel({
         <p className="text-xs text-red-300">Reason: {stop.failure_reason}</p>
       )}
       {stop.delivery_status === 'rescheduled' && (
-        <p className="text-xs text-amber-300">
-          Rescheduled
-          {/* rescheduled_for / reason when columns exist on row */}
-          {(stop as { reschedule_reason?: string }).reschedule_reason
-            ? `: ${(stop as { reschedule_reason?: string }).reschedule_reason}`
-            : ''}
-        </p>
+        <div className="text-xs text-amber-300 space-y-0.5">
+          <p>
+            Rescheduled
+            {stop.reschedule_reason ? `: ${stop.reschedule_reason}` : ''}
+          </p>
+          {stop.rescheduled_for && (
+            <p>For: {new Date(stop.rescheduled_for).toLocaleString()}</p>
+          )}
+        </div>
       )}
 
       <div className="grid grid-cols-2 gap-2">
