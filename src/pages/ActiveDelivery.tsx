@@ -1,6 +1,5 @@
 /**
- * Active delivery: stop list + route summary + Waze/Google nav + mark delivered.
- * Map pins use a lightweight list-synced view; full Google Map embed needs API key + @react-google-maps/api.
+ * Active delivery: interactive map + list sync + status actions + Waze/Google nav.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
@@ -15,6 +14,12 @@ import { LogoutButton } from '../components/LogoutButton';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { BackButton } from '../components/BackButton';
 import { StatusBadge } from '../components/StatusBadge';
+import { DeliveryMap } from '../components/DeliveryMap';
+import { StopInfoPanel } from '../components/StopInfoPanel';
+import {
+  MARKER_COLOUR_HEX,
+  markerColourForStatus,
+} from '../services/statusDisplay';
 
 function formatKm(m: number): string {
   if (!m) return '—';
@@ -36,6 +41,9 @@ export function ActiveDelivery() {
   const [showFail, setShowFail] = useState(false);
   const [manualLat, setManualLat] = useState('');
   const [manualLng, setManualLng] = useState('');
+  /** Mobile-friendly: map | list | both (desktop defaults to both). */
+  const [viewMode, setViewMode] = useState<'map' | 'list' | 'both'>('both');
+  const [panelStopId, setPanelStopId] = useState<string | null>(null);
 
   const loadRun = store.loadRun;
   useEffect(() => {
@@ -241,9 +249,11 @@ export function ActiveDelivery() {
                 className="rp-btn rp-btn-primary rp-btn-lg" style={{ flex: 1 }}
                 disabled={store.isPersisting}
                 onClick={async () => {
-                  // Stable key so double-taps do not create duplicate completion events
                   await store.markStatus(active.id, 'delivered', {
-                    idempotencySuffix: 'confirm-v1',
+                    actionId:
+                      typeof crypto !== 'undefined' && crypto.randomUUID
+                        ? crypto.randomUUID()
+                        : `deliver-${active.id}`,
                   });
                   setConfirmDeliver(false);
                 }}
@@ -304,28 +314,79 @@ export function ActiveDelivery() {
         </section>
       )}
 
+      {/* View mode: map / list / both */}
+      <div className="px-4 pt-3 flex gap-2 flex-wrap">
+        {(['map', 'list', 'both'] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            className={`rp-btn rp-btn-sm ${
+              viewMode === mode ? 'rp-btn-primary' : 'rp-btn-ghost'
+            }`}
+            onClick={() => setViewMode(mode)}
+          >
+            {mode === 'map' ? 'Map' : mode === 'list' ? 'List' : 'Map + list'}
+          </button>
+        ))}
+      </div>
+
+      {(viewMode === 'map' || viewMode === 'both') && (
+        <section className="p-4 space-y-2">
+          <h2 className="text-xs font-medium text-slate-400 uppercase tracking-wide">
+            Delivery map
+          </h2>
+          <DeliveryMap
+            stops={store.stops}
+            selectedStopId={panelStopId || store.activeStopId}
+            onSelectStop={(id) => {
+              setPanelStopId(id);
+              if (id) store.setActiveStop(id);
+            }}
+            height={viewMode === 'map' ? 'min(55vh, 420px)' : '260px'}
+          />
+          {(panelStopId || store.activeStopId) &&
+            (() => {
+              const sid = panelStopId || store.activeStopId;
+              const stop = store.stops.find((s) => s.id === sid);
+              if (!stop) return null;
+              return (
+                <StopInfoPanel
+                  stop={stop}
+                  isPersisting={store.isPersisting}
+                  onMarkStatus={(id, status, opts) =>
+                    store.markStatus(id, status, opts)
+                  }
+                  onClose={() => setPanelStopId(null)}
+                />
+              );
+            })()}
+        </section>
+      )}
+
       {/* Synchronized stop list */}
+      {(viewMode === 'list' || viewMode === 'both') && (
       <section className="p-4 space-y-2">
         <h2 className="text-xs font-medium text-slate-400 uppercase tracking-wide">
-          Stops (list ↔ map order)
+          Stops (list ↔ map)
         </h2>
         {store.stops.map((s, idx) => {
-          const isActive = s.id === store.activeStopId;
+          const isActive =
+            s.id === store.activeStopId || s.id === panelStopId;
           const done = s.delivery_status === 'delivered';
           const failed = s.delivery_status === 'failed';
           const skipped = s.delivery_status === 'skipped';
           const orderIdx = store.optimizedRoute?.orderedStopIds.indexOf(s.id);
           const number =
             orderIdx != null && orderIdx >= 0 ? orderIdx + 1 : idx + 1;
+          const pinColour = MARKER_COLOUR_HEX[markerColourForStatus(s.delivery_status)];
 
           return (
             <button
               key={s.id}
               type="button"
               onClick={() => {
-                if (['pending', 'navigating', 'arrived', 'skipped'].includes(s.delivery_status)) {
-                  store.setActiveStop(s.id);
-                }
+                setPanelStopId(s.id);
+                store.setActiveStop(s.id);
               }}
               className={`w-full text-left rounded-xl border px-3 py-3 ${
                 isActive
@@ -339,13 +400,9 @@ export function ActiveDelivery() {
             >
               <div className="flex gap-3 items-start">
                 <span
-                  className={`shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
-                    done
-                      ? 'bg-slate-700 text-slate-400'
-                      : isActive
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-700 text-slate-200'
-                  }`}
+                  className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white"
+                  style={{ background: pinColour }}
+                  title={s.delivery_status}
                 >
                   {done ? '✓' : number}
                 </span>
@@ -376,38 +433,7 @@ export function ActiveDelivery() {
           );
         })}
       </section>
-
-      {/* Mini map placeholder – coordinates list for offline-tolerant overview */}
-      <section className="p-4">
-        <h2 className="text-xs font-medium text-slate-400 uppercase tracking-wide mb-2">
-          Map overview
-        </h2>
-        <div className="rounded-xl border border-slate-700 bg-slate-900 p-3 text-xs text-slate-400 space-y-1 max-h-48 overflow-auto">
-          {store.startPosition && (
-            <div>
-              Start ({store.startPosition.source}): {store.startPosition.lat.toFixed(4)},{' '}
-              {store.startPosition.lng.toFixed(4)}
-            </div>
-          )}
-          {orderedPending.map((s, i) => (
-            <div
-              key={s.id}
-              className={s.id === store.activeStopId ? 'text-emerald-400' : ''}
-            >
-              #{i + 1}{' '}
-              {s.business?.latitude?.toFixed(4) ?? '?'},{' '}
-              {s.business?.longitude?.toFixed(4) ?? '?'} —{' '}
-              {s.business?.canonical_business_name || s.customer_name_raw}
-            </div>
-          ))}
-          {!store.startPosition && orderedPending.length === 0 && (
-            <div>No coordinates yet. Import a sheet and verify addresses first.</div>
-          )}
-        </div>
-        <p className="text-[11px] text-slate-500 mt-2">
-          Map tiles need a Google Maps JavaScript API key. Until configured, use this coordinate list. Route order uses the Routes API only when optimization succeeds with a valid key.
-        </p>
-      </section>
+      )}
       </div>
     </div>
   );

@@ -6,12 +6,14 @@ export type RouteObjective = 'time' | 'distance' | 'balanced';
 
 export type StopDeliveryStatus =
   | 'pending'
+  | 'in_progress'
   | 'navigating'
   | 'arrived'
   | 'delivered'
   | 'failed'
   | 'skipped'
-  | 'cancelled';
+  | 'cancelled'
+  | 'rescheduled';
 
 export interface LatLng {
   lat: number;

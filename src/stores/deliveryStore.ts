@@ -45,7 +45,15 @@ interface DeliveryState {
   markStatus: (
     stopId: string,
     status: StopDeliveryStatus,
-    opts?: { failureReason?: string; idempotencySuffix?: string }
+    opts?: {
+      failureReason?: string;
+      rescheduledFor?: string;
+      rescheduleReason?: string;
+      /** Unique per user intent; required for safe retries. Prefer crypto.randomUUID(). */
+      actionId?: string;
+      /** @deprecated use actionId */
+      idempotencySuffix?: string;
+    }
   ) => Promise<void>;
   selectNextPending: () => void;
   getNavigationTarget: (stopId?: string | null) => NavigationTarget | null;
@@ -78,10 +86,12 @@ function toRouteInput(s: EnrichedStop): RouteStopInput | null {
   };
 }
 
-/** Stops that participate in remaining-route optimization */
+/** Stops that participate in remaining-route optimization (default set). */
 function optimizable(stops: EnrichedStop[]): EnrichedStop[] {
   return stops.filter((s) =>
-    ['pending', 'navigating', 'arrived', 'skipped'].includes(s.delivery_status)
+    ['pending', 'in_progress', 'navigating', 'arrived', 'skipped'].includes(
+      s.delivery_status
+    )
   );
 }
 
@@ -102,10 +112,7 @@ const initial = {
 export const useDeliveryStore = create<DeliveryState>((set, get) => ({
   ...initial,
 
-  pendingStops: () =>
-    get().stops.filter((s) =>
-      ['pending', 'navigating', 'arrived', 'skipped'].includes(s.delivery_status)
-    ),
+  pendingStops: () => optimizable(get().stops),
 
   reset: () => set({ ...initial }),
 
@@ -372,19 +379,25 @@ export const useDeliveryStore = create<DeliveryState>((set, get) => ({
     if (!run) return;
 
     const current = stops.find((s) => s.id === stopId);
-    // Already in a terminal success state — skip duplicate completion writes
-    if (
-      current &&
-      (current.delivery_status === 'delivered' ||
-        current.delivery_status === 'cancelled') &&
-      (status === 'delivered' || status === 'cancelled')
-    ) {
+    // Already delivered — never re-apply delivered (blocks duplicate completion)
+    if (current?.delivery_status === 'delivered' && status === 'delivered') {
+      return;
+    }
+    // Same status already persisted — no-op
+    if (current?.delivery_status === status && status !== 'pending') {
       return;
     }
     if (isPersisting) return;
 
     set({ isPersisting: true, error: null });
-    const idempotencyKey = `status-${stopId}-${status}-${opts?.idempotencySuffix ?? 'v1'}`;
+    // Stable unique key per intentional action (not wall-clock alone)
+    const actionToken =
+      opts?.actionId ||
+      opts?.idempotencySuffix ||
+      (typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `a-${Math.random().toString(36).slice(2)}`);
+    const idempotencyKey = `status-${stopId}-${status}-${actionToken}`;
 
     try {
       const patch: Record<string, unknown> = {
@@ -397,8 +410,18 @@ export const useDeliveryStore = create<DeliveryState>((set, get) => ({
       if (status === 'arrived') {
         patch.arrived_at = new Date().toISOString();
       }
-      if (status === 'failed' && opts?.failureReason) {
+      if ((status === 'failed' || status === 'cancelled') && opts?.failureReason) {
         patch.failure_reason = opts.failureReason;
+      }
+      if (status === 'rescheduled') {
+        if (opts?.rescheduledFor) patch.rescheduled_for = opts.rescheduledFor;
+        if (opts?.rescheduleReason) patch.reschedule_reason = opts.rescheduleReason;
+        if (opts?.failureReason && !opts.rescheduleReason) {
+          patch.reschedule_reason = opts.failureReason;
+        }
+      }
+      if (status === 'pending') {
+        patch.completed_at = null;
       }
 
       const { error } = await supabase
@@ -407,7 +430,6 @@ export const useDeliveryStore = create<DeliveryState>((set, get) => ({
         .eq('id', stopId);
       if (error) throw error;
 
-      // Idempotent event
       const eventType =
         status === 'delivered'
           ? 'delivered'
@@ -424,8 +446,11 @@ export const useDeliveryStore = create<DeliveryState>((set, get) => ({
         p_run_id: run.id,
         p_event_type: eventType,
         p_metadata: {
+          previous_status: current?.delivery_status ?? null,
           status,
           failure_reason: opts?.failureReason ?? null,
+          rescheduled_for: opts?.rescheduledFor ?? null,
+          reschedule_reason: opts?.rescheduleReason ?? null,
         },
         p_idempotency_key: idempotencyKey,
         p_actor_id: (await supabase.auth.getUser()).data.user?.id ?? null,
@@ -436,27 +461,32 @@ export const useDeliveryStore = create<DeliveryState>((set, get) => ({
           ? {
               ...s,
               delivery_status: status,
-              failure_reason: opts?.failureReason ?? s.failure_reason,
+              failure_reason:
+                opts?.failureReason ??
+                (status === 'pending' ? null : s.failure_reason),
               completed_at:
-                status === 'delivered' || status === 'failed'
+                status === 'delivered' ||
+                status === 'failed' ||
+                status === 'cancelled'
                   ? new Date().toISOString()
-                  : s.completed_at,
+                  : status === 'pending'
+                    ? null
+                    : s.completed_at,
             }
           : s
       );
+      // Only clear persisting after DB confirmed
       set({ stops: nextStops, isPersisting: false });
 
-      // Auto-advance when completed or failed (failed stays outstanding? Prompt says failed remains outstanding)
-      // Prompt: "A failed delivery remains outstanding." → keep in list but not auto-complete away
-      // "Remove it from the pending-stop optimization set" applies to Delivered
-      if (status === 'delivered' || status === 'cancelled') {
+      if (status === 'delivered' || status === 'cancelled' || status === 'rescheduled') {
         get().selectNextPending();
-        // Recalculate remaining
         await get().optimize({ force: true });
       } else if (status === 'skipped') {
         get().selectNextPending();
         await get().optimize({ force: true });
       } else if (status === 'navigating' || status === 'arrived') {
+        set({ activeStopId: stopId });
+      } else if (status === 'pending') {
         set({ activeStopId: stopId });
       }
     } catch (e) {

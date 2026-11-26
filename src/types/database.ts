@@ -30,7 +30,8 @@ export type DeliveryStatus =
   | 'delivered'
   | 'failed'
   | 'skipped'
-  | 'cancelled';
+  | 'cancelled'
+  | 'rescheduled';
 export type OptimizationObjective = 'time' | 'distance' | 'balanced';
 export type NavigationApp = 'waze' | 'google' | 'apple';
 export type EventType =
