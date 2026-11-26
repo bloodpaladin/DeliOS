@@ -5,7 +5,7 @@
 1. **Capture** – camera (`capture="environment"`) or file upload; multi-page; rotate.
 2. **OCR** – images uploaded to private `route-sheets` bucket; Edge Function `process-route-sheet` runs server-side OCR.
 3. **Review rows** – every row shown; crossed-out → `possibly_completed` until driver decides.
-4. **Geocode** – Google Geocoding + Places Text Search (TT biased); candidates ranked by address agreement then name.
+4. **Geocode** – TT landmark phrases (LP / lot / mile marker / corner of / opposite / beside / behind) are stripped via `normalizeTtAddress` before Google Geocoding + Places Text Search (country `TT`, region `tt`). Candidates ranked by address agreement then name. Original OCR text is preserved on the row.
 5. **Directory match** – exact place_id, similar address, aliases; driver confirms reuse.
 6. **Persist** – `business_locations`, `business_aliases`, `delivery_stops`, `delivery_events` (idempotent), `route_sheet_imports`.
 
@@ -55,6 +55,8 @@ Nothing is omitted silently.
 | `src/types/geocoding.ts` | Candidate / verification types |
 | `src/services/ocr/provider.ts` | Client → Edge Function |
 | `src/services/geocoding/google.ts` | Google geocode + places |
+| `src/services/geocoding/normalizeAddress.ts` | TT landmark phrase normalization |
+| `scripts/test-normalize-address.mjs` | Unit checks for normalization |
 | `src/services/duplicates.ts` | Directory matching |
 | `src/services/importPersistence.ts` | Supabase writes |
 | `src/stores/importStore.ts` | Workflow state |

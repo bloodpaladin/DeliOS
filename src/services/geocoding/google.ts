@@ -9,6 +9,7 @@ import type {
   GeocodeResult,
   GeocodingProvider,
 } from '../../types/geocoding';
+import { normalizeAddressForGeocode } from './normalizeAddress';
 
 const API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
 const DEFAULT_COUNTRY = 'TT';
@@ -91,14 +92,19 @@ export class GoogleGeocodingProvider implements GeocodingProvider {
     }
 
     const country = request.country ?? DEFAULT_COUNTRY;
-    const addressQuery =
+    // Prefer caller-supplied normalized form; otherwise strip TT landmark noise
+    // (LP, lot, mile marker, corner of, opposite/beside/behind, etc.).
+    const baseAddress =
       request.addressNormalized?.trim() || request.addressRaw.trim();
+    const addressQuery = normalizeAddressForGeocode(baseAddress);
     if (!addressQuery) {
       return {
         query: request,
         candidates: [],
         status: 'zero_results',
-        errorMessage: 'Empty address',
+        errorMessage: baseAddress
+          ? 'Address contained only landmark phrases after normalization'
+          : 'Empty address',
         provider: this.name,
       };
     }

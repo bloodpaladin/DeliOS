@@ -5,6 +5,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useImportStore } from '../stores/importStore';
 import { getOcrProvider } from '../services/ocr/provider';
 import { getGeocodingProvider } from '../services/geocoding/google';
+import { normalizeAddressForGeocode } from '../services/geocoding/normalizeAddress';
 import { findDirectoryMatches } from '../services/duplicates';
 import { persistImport } from '../services/importPersistence';
 import type { RowReviewDecision } from '../types/ocr';
@@ -74,16 +75,19 @@ export function ImportRouteSheet() {
 
     for (const row of active) {
       store.setVerification(row.id, { loading: true, error: undefined });
-      const address =
+      const addressSource =
         row.userCorrectedAddress?.trim() ||
         row.addressNormalized?.trim() ||
         row.addressRaw;
+      // Strip TT landmark noise (LP, lot, mile, corner of, opp/beside/behind)
+      // before geocode + directory match. Original OCR text stays on the row.
+      const address = normalizeAddressForGeocode(addressSource);
       const name = row.userCorrectedName?.trim() || row.customerName;
 
       try {
         const geo = await geocoder.search({
           addressRaw: row.addressRaw,
-          addressNormalized: address,
+          addressNormalized: address || addressSource,
           businessName: name,
           country: 'TT',
         });
@@ -91,7 +95,7 @@ export function ImportRouteSheet() {
         const topPlaceId = geo.candidates[0]?.placeId ?? null;
         const directoryMatches = await findDirectoryMatches({
           addressRaw: row.addressRaw,
-          addressNormalized: address,
+          addressNormalized: address || addressSource,
           businessName: name,
           placeId: topPlaceId,
         });
