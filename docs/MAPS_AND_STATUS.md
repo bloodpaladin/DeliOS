@@ -25,10 +25,19 @@ If the key is missing or Maps JS fails to load, the UI shows an explicit error a
 
 ## Migrations (apply in order on remote)
 
-1. `20261019220000_initial_schema.sql`
-2. `20261019230000_delivery_status_expand.sql`
-3. `20261126200000_add_rescheduled_status.sql` — `rescheduled` + columns
-4. `20261126210000_record_event_ownership.sql` — RPC requires run owner
+See `supabase/MIGRATION_RECONCILIATION.md` for remote history mapping.
+
+Historical (already on project `mstxntgpjlczxjivibeb`):
+
+1. `20261020000247_routepilot_initial_schema.sql`
+2. `20261020000251_routepilot_delivery_status_expand.sql`
+3. `20261020000303_routepilot_harden_function_permissions.sql`
+
+Pending feature migrations:
+
+4. `20261126200000_add_rescheduled_status.sql` — `rescheduled` + columns
+5. `20261126210000_record_event_ownership.sql` — run + stop ownership on RPC
+6. `20261126220000_manual_pin_on_stop.sql` — manual pin columns
 
 Do not apply blindly: probe remote schema first (tables present, existing CHECK values).
 

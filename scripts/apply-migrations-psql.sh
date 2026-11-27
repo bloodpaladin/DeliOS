@@ -15,7 +15,10 @@ DB="${SUPABASE_DB_NAME:-postgres}"
 export PGPASSWORD="$SUPABASE_DB_PASSWORD"
 URI="postgresql://${USER}@${HOST}:${PORT}/${DB}?sslmode=require"
 
-echo "Applying ALL_MIGRATIONS.sql to $HOST ..."
+echo "ERROR: ALL_MIGRATIONS.sql must not be applied to an existing project with migration history." >&2
+echo "Use supabase/migrations/*.sql in version order (see MIGRATION_RECONCILIATION.md)." >&2
+exit 1
+echo "Applying ALL_MIGRATIONS.sql to $HOST ..."  # unreachable for existing projects
 psql "$URI" -v ON_ERROR_STOP=1 -f "$ROOT/supabase/ALL_MIGRATIONS.sql"
 echo "Done. Verifying..."
 psql "$URI" -c "\dt public.*"

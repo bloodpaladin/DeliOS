@@ -12,7 +12,12 @@
 
 | File | Purpose |
 |------|---------|
-| `migrations/20261019220000_initial_schema.sql` | Full schema, constraints, indexes, RLS, Storage bucket + policies, helper functions |
+| `migrations/20261020000247_routepilot_initial_schema.sql` | Full schema (remote version id) |
+| `migrations/20261020000251_routepilot_delivery_status_expand.sql` | Status CHECK expand |
+| `migrations/20261020000303_routepilot_harden_function_permissions.sql` | Harden `record_delivery_event` |
+| `MIGRATION_RECONCILIATION.md` | Mapping to remote `schema_migrations` |
+
+**Warning:** Do **not** run `ALL_MIGRATIONS.sql` against an existing Supabase project that already has migration history. Use versioned files only (see `MIGRATION_RECONCILIATION.md`).
 
 ## How to apply (manual – requires service role / CLI)
 

@@ -1,3 +1,10 @@
+-- =============================================================================
+-- GREENFIELD ONLY. Do NOT run this file against project mstxntgpjlczxjivibeb
+-- or any database that already has schema_migrations history.
+-- Use supabase/migrations/*.sql with matching version IDs instead.
+-- See MIGRATION_RECONCILIATION.md.
+-- =============================================================================
+
 -- RoutePilot Caribbean / DeliOS
 -- Initial schema: business locations, delivery runs, stops, events, snapshots, preferences
 -- Compatible with Supabase (PostgreSQL + Auth + Storage)
