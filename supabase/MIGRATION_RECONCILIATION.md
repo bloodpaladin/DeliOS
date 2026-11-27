@@ -46,7 +46,7 @@ Must enforce:
 
 ```bash
 # Link (once)
-supabase link --project-ref mstxntgpjlczxjiveb
+supabase link --project-ref mstxntgpjlczxjivibeb
 
 # Dry-check which versions are pending
 supabase migration list
@@ -96,11 +96,11 @@ Asserts:
 export SUPABASE_DB_PASSWORD='from-dashboard-database-settings'
 # or: export SUPABASE_DB_URL='postgresql://postgres:PASSWORD@db.mstxntgpjlczxjivibeb.supabase.co:5432/postgres'
 
-./scripts/psql-syntax-check-migrations.sh
+bash scripts/psql-syntax-check-migrations.sh
 # pending only: 20261126200000, 20261126210000, 20261126220000
 
-./scripts/psql-syntax-check-migrations.sh --all
-./scripts/psql-syntax-check-migrations.sh supabase/migrations/20261126200000_add_rescheduled_status.sql
+bash scripts/psql-syntax-check-migrations.sh --all
+bash scripts/psql-syntax-check-migrations.sh supabase/migrations/20261126200000_add_rescheduled_status.sql
 ```
 
 Each file runs under `BEGIN` / `\\i` / `ROLLBACK` with `ON_ERROR_STOP=1`. Success prints `PASS: … (rolled back)`.
