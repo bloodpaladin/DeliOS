@@ -68,3 +68,66 @@ supabase migration list
 - **Rescheduled:** Replaces status CHECK with an expanded list; existing rows (`delivered`, etc.) remain valid.  
 - **Manual pin:** New nullable columns on `delivery_stops`; expands event_type CHECK to include `pin_corrected`.  
 - **Ownership function:** CREATE OR REPLACE; does not drop tables or change RLS policies.
+
+## SQL syntax verification
+
+Run these **before** applying any pending migration. None of these steps modify production data when used as written.
+
+### 1. Static checks (no database)
+
+```bash
+node scripts/verify-migration-sql.mjs
+```
+
+Asserts:
+
+- Required version files exist and are sorted ascending
+- Balanced `$$` dollar-quoting
+- Balanced parentheses (outside dollar quotes)
+- No `DROP SCHEMA` / `DROP DATABASE` / `TRUNCATE` / bulk `DELETE FROM public.*`
+- Harden / ownership migrations include `auth.uid()`, run ownership, **stop-to-run** check, `SECURITY DEFINER`, `search_path = public`, `ON CONFLICT`
+- Rescheduled / manual-pin migrations include expected columns and event type
+
+### 2. Optional: parse with `psql` inside a rolled-back transaction
+
+Requires Dashboard → Database connection string. **Still does not commit** if the session ends with `ROLLBACK`.
+
+```bash
+export SUPABASE_DB_URL='postgresql://postgres:[password]@db.mstxntgpjlczxjivibeb.supabase.co:5432/postgres'
+
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+\i supabase/migrations/20261126200000_add_rescheduled_status.sql
+ROLLBACK;
+SQL
+```
+
+Repeat for:
+
+- `20261126210000_record_event_ownership.sql`
+- `20261126220000_manual_pin_on_stop.sql`
+
+If `psql` reports a syntax error, fix the file before any real apply.  
+`ROLLBACK` discards DDL from that session (Postgres transactional DDL).
+
+### 3. Optional: verify live function contract (read-only)
+
+```sql
+SELECT pg_get_functiondef('public.record_delivery_event'::regproc);
+```
+
+Confirm the definition includes:
+
+- `auth.uid()` null check
+- `delivery_runs.user_id` comparison
+- `delivery_stops` / `delivery_run_id = p_run_id`
+- actor bound to authenticated uid
+- `ON CONFLICT` on `idempotency_key`
+
+### 4. After approved apply only
+
+```bash
+supabase migration list
+```
+
+Do **not** use `scripts/apply-migrations-psql.sh` against this project (it refuses `ALL_MIGRATIONS.sql`).
